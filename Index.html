@@ -74,6 +74,7 @@
       <button id="cfgSalva" type="button">Salva impostazioni</button>
       <button id="cfgAgg" type="button">Ricarica commesse</button>
       <button id="cfgProva" type="button">Prova voce</button>
+      <button id="cfgLog" type="button">Copia registro</button>
     </div>
     <div class="nota" id="cfgInfo"></div>
   </div>
@@ -232,27 +233,54 @@
       const testo = [c[1], c[2], c[3], c[6] || ''].join(' ');
       return { comm: String(c[0]), descr: c[1], committente: c[2], attivo: !!c[4], anno: c[5] || 0, tk: Array.from(new Set(tokens(testo).filter(t => t.length >= 3))) };
     });
-    return { codici, sin, ele, annoMax: Math.max(0, ...ele.map(e => e.anno || 0)) };
+    // "peso" di ogni commessa: quanto è probabile che sia una delle tue (uso nel foglio ore, sinonimi, PM/quota tua, attiva, recente)
+    const annoMax = Math.max(0, ...ele.map(e => e.anno || 0));
+    const peso = new Map();
+    const add = (k, v) => { k = String(k).toLowerCase(); peso.set(k, (peso.get(k) || 0) + v); };
+    Object.keys(dati.uso || {}).forEach(k => add(k, 3 + Math.min(dati.uso[k], 30) / 3));
+    (dati.sinonimi || []).forEach(s => add(s.comm, 3));
+    (dati.commesse || []).forEach(c => { if (c[7]) add(c[0], 2 + (c[4] ? 2 : 0) + (annoMax && c[5] >= annoMax - 1 ? 2 : 0)); else if (c[4]) add(c[0], 0.5); });
+    return { codici, sin, ele, annoMax, peso };
   }
   function descrCommessa(idx, comm) {
     const c = idx.codici.get(String(comm).toLowerCase());
     return c ? c.descr : '';
   }
 
-  /** trova un numero di commessa esplicito nel testo */
+  const pesoDi = (idx, c) => (idx.peso && idx.peso.get(String(c).toLowerCase())) || 0;
+  /** codici esistenti che differiscono di una sola cifra (errori tipici: sessanta/settanta, sei/tre…) */
+  function vicini(cod4, idx) {
+    const out = [];
+    idx.codici.forEach((v, k) => {
+      const base = k.replace(/[a-z]$/, '');
+      if (!/^\d{4}$/.test(base) || base === cod4) return;
+      let d = 0; for (let i = 0; i < 4; i++) if (base[i] !== cod4[i]) d++;
+      if (d === 1) out.push({ comm: v.comm, punteggio: 0.5 + Math.min(pesoDi(idx, v.comm), 15) / 30, fonte: 'vicino', nome: v.descr, len: 0 });
+    });
+    // se esistono sia 4582 sia 4582a tieni solo la più usata
+    const tieni = out.filter(x => pesoDi(idx, x.comm) > 0).filter(x => {
+      const b = x.comm.replace(/[a-z]$/i, '');
+      return !out.some(y => y !== x && y.comm.replace(/[a-z]$/i, '') === b && pesoDi(idx, y.comm) > pesoDi(idx, x.comm));
+    });
+    return tieni.sort((a, b) => b.punteggio - a.punteggio).slice(0, 3);
+  }
+  /** trova un numero di commessa esplicito nel testo; {comm, start, end} oppure {sentito, start, end} se il numero non esiste */
   function trovaCodice(testoNorm, idx) {
-    const re = /\b(?:commessa\s+)?(\d{2})\s?(?:e\s|\/\s?|-\s?)?(\d{2})\b/g; let m;
+    const re = /\b(?:commessa\s+)?(\d{2})\s?(?:e\s|\/\s?|-\s?)?(\d{2})\b/g; let m, sentito = null;
+    const trovati = [];
     while ((m = re.exec(testoNorm))) {
       const base = m[1] + m[2];
       const end = m.index + m[0].length;
       const suf = /^\s?([a-z])\b/.exec(testoNorm.slice(end));
-      if (suf && idx.codici.has(base + suf[1])) return { comm: base + suf[1], start: m.index, end: end + suf[0].length };
-      if (idx.codici.has(base)) return { comm: base, start: m.index, end };
+      if (suf && idx.codici.has(base + suf[1])) trovati.push({ comm: base + suf[1], start: m.index, end: end + suf[0].length });
+      else if (idx.codici.has(base)) trovati.push({ comm: base, start: m.index, end });
+      else if (!sentito && !/\b(ore|ora)$/.test(testoNorm.slice(0, m.index).trim())) sentito = { sentito: base, start: m.index, end };
     }
+    if (trovati.length) return trovati.sort((a, b) => pesoDi(idx, b.comm) - pesoDi(idx, a.comm))[0];
     // codici non numerici (es. "Ca", "HR") detti come "commessa hr"
     const m2 = /\bcommessa\s+([a-z]{1,5})\b/.exec(testoNorm);
     if (m2 && idx.codici.has(m2[1])) return { comm: idx.codici.get(m2[1]).comm, start: m2.index, end: m2.index + m2[0].length };
-    return null;
+    return sentito;
   }
 
   /** candidati commessa per una frase; restituisce [{comm, nome, punteggio, fonte, len}] ordinati */
@@ -288,6 +316,7 @@
         let p = 0.8 * ok / ktSig.length;
         if (e.attivo) p += 0.04;
         if (idx.annoMax && e.anno) p += 0.04 * Math.max(0, 1 - (idx.annoMax - e.anno) / 5);
+        p += Math.min(pesoDi(idx, e.comm), 15) / 300;          // preferisci le tue commesse
         const n = parseInt(e.comm, 10); if (n) p += n / 1e7;   // a parità, la commessa più recente
         metti(e.comm, Math.min(p, 0.95), 'elenco', e.descr, 0);
       });
@@ -300,7 +329,21 @@
     const tn = norm(chiave);
     if (tn && !/\s/.test(tn) && idx.codici.has(tn)) return { stato: 'ok', comm: idx.codici.get(tn).comm, fonte: 'codice', esplicito: true, codSpan: { start: 0, end: tn.length } };
     const cod = trovaCodice(tn, idx);
-    if (cod) return { stato: 'ok', comm: cod.comm, fonte: 'codice', esplicito: true, codSpan: cod };
+    if (cod && cod.comm) {
+      // numero esistente ma di una commessa vecchia/non tua, con una tua a una cifra di distanza: chiedi
+      const base = cod.comm.replace(/[a-z]$/i, '');
+      const ph = pesoDi(idx, cod.comm);
+      if (ph < 3 && /^\d{4}$/.test(base)) {
+        const v = vicini(base, idx).filter(x => pesoDi(idx, x.comm) >= 3 * Math.max(1, ph));
+        if (v.length) return { stato: 'ambigua', sentito: cod.comm, codSpan: cod, esplicito: true,
+          candidati: [{ comm: cod.comm, punteggio: 0.5, fonte: 'codice', nome: (idx.codici.get(cod.comm.toLowerCase()) || {}).descr, len: 0 }].concat(v).slice(0, 3) };
+      }
+      return { stato: 'ok', comm: cod.comm, fonte: 'codice', esplicito: true, codSpan: cod };
+    }
+    if (cod && cod.sentito) {                     // numero capito ma inesistente: proponi i più simili tra i tuoi
+      const v = vicini(cod.sentito, idx);
+      return { stato: v.length ? 'ambigua' : 'sconosciuta', sentito: cod.sentito, codSpan: cod, esplicito: true, candidati: v };
+    }
     const c = cercaCommessa(chiave, idx);
     if (!c.length) return { stato: 'sconosciuta', candidati: [] };
     const [a, b] = c;
@@ -422,7 +465,7 @@
   }
 
   const api = { norm, compact, tokens, trovaOre, oreParlate, codiceParlato, trovaData, dataParlata, iso,
-    preparaIndice, cercaCommessa, decidiCommessa, interpretaAttivita, comando, sceltaNumero, trovaVoce, trovaCodice, descrCommessa };
+    preparaIndice, pesoDi, vicini, cercaCommessa, decidiCommessa, interpretaAttivita, comando, sceltaNumero, trovaVoce, trovaCodice, descrCommessa };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.OreParser = api;
 })(typeof window !== 'undefined' ? window : this);
 
@@ -536,10 +579,13 @@
   function rilasciaSchermo() { try { wake && wake.release(); } catch (e) {} wake = null; }
 
   /* ---------------- dialogo ---------------- */
-  function lettura(v) {
-    const ds = v.descr ? ', ' + v.descr : '';
-    const nome = v.fonte !== 'sinonimo' ? ' ' + (P.descrCommessa(idx, v.comm) || '').split(' - ')[0] : '';
-    return P.codiceParlato(v.comm) + nome + ds + ', ' + P.oreParlate(v.ore);
+  function nomeBreve(comm) {
+    const d = (P.descrCommessa(idx, comm) || '').split(' - ')[0].trim();
+    return d.split(/\s+/).slice(0, 6).join(' ');
+  }
+  function lettura(v) {           // numero commessa + nome dall'elenco + ore (la descrizione attività resta solo a schermo)
+    const nome = nomeBreve(v.comm);
+    return P.codiceParlato(v.comm) + (nome ? ' ' + nome : '') + ', ' + P.oreParlate(v.ore);
   }
   function riepilogoParlato() {
     const gia = giaRegistrate(), tot = totale();
@@ -550,16 +596,22 @@
   const AIUTO = 'Detta una attività alla volta: nome o numero della commessa, le ore, e una breve descrizione. Per esempio: skybridge, quattro ore, risposte al valutatore. Puoi dire ieri, oppure lunedì, per cambiare giorno. Quando hai finito dì fine, e poi conferma.';
 
   let annuncio = '';
+  function registra(testo, alts, r) {
+    const log = LS.get('ore_log', []);
+    log.push({ q: new Date().toISOString().slice(0, 16), sentito: alts, stato: stato, comm: r.commessa && (r.commessa.comm || r.commessa.sentito || r.commessa.stato), ore: r.ore });
+    LS.set('ore_log', log.slice(-60));
+  }
   function mostraScelte(cand) {
     const box = $('scelte'); box.innerHTML = '';
     (cand || []).forEach((c, i) => {
       const b = document.createElement('button'); b.type = 'button';
-      b.textContent = (i + 1) + '. ' + c.comm + ' – ' + (c.nome || '');
+      b.textContent = (i + 1) + '. ' + c.comm + ' – ' + (P.descrCommessa(idx, c.comm) || c.nome || '');
       b.onclick = () => { $('sentito').textContent = '«tocco: ' + c.comm + '»'; gestisci(String(i + 1)); };
       box.appendChild(b);
     });
   }
   function aggiungi(v) {
+    if (!v.descr) v.descr = nomeBreve(v.comm);      // nel foglio "Oggetto" non resta mai vuoto
     sess.voci.push(v); salvaSess();
     di(annuncio + lettura(v) + '. Altro?'); annuncio = '';
   }
@@ -570,16 +622,19 @@
       if (c && c.stato === 'ambigua' && c.candidati.length) {
         pending = p; stato = 'scelta';
         mostraScelte(c.candidati);
-        di('Per «' + p.chiave + '» intendi: ' + c.candidati.map((x, i) => ['prima', 'seconda', 'terza'][i] + ', ' + P.codiceParlato(x.comm) + ' ' + (x.nome || '').split(' - ')[0]).join('; ') + '? Dì ' + (c.candidati.length > 2 ? 'prima, seconda o terza' : 'prima o seconda') + ', oppure il numero di commessa. Puoi anche toccarla.');
+        const intro = c.sentito
+          ? 'Ho capito ' + P.codiceParlato(c.sentito) + (idx.codici.has(String(c.sentito).toLowerCase()) ? ', che non è tra le tue commesse' : ', che non esiste') + '. Intendi: '
+          : 'Per «' + p.chiave + '» intendi: ';
+        di(intro + c.candidati.map((x, i) => ['prima', 'seconda', 'terza'][i] + ', ' + P.codiceParlato(x.comm) + ' ' + nomeBreve(x.comm)).join('; ') + '? Dì ' + (c.candidati.length > 2 ? 'prima, seconda o terza' : c.candidati.length > 1 ? 'prima o seconda' : 'prima') + ', oppure ripeti il numero. Puoi anche toccarla.');
       } else {
         pending = p; stato = 'chiediComm';
-        di('Non riconosco la commessa' + (p.chiave ? ' «' + p.chiave + '»' : '') + '. Dimmi il numero di commessa, oppure salta.');
+        di((c && c.sentito ? 'Ho capito ' + P.codiceParlato(c.sentito) + ', che non esiste' : 'Non riconosco la commessa' + (p.chiave ? ' «' + p.chiave + '»' : '')) + '. Ripeti il numero di commessa, oppure salta.');
       }
       return;
     }
-    if (p.ore == null) { pending = p; stato = 'chiediOre'; di('Quante ore su ' + P.codiceParlato(p.comm) + (p.descr ? ', ' + p.descr : '') + '?'); return; }
+    if (p.ore == null) { pending = p; stato = 'chiediOre'; di('Quante ore su ' + P.codiceParlato(p.comm) + ' ' + nomeBreve(p.comm) + '?'); return; }
     pending = null; stato = 'raccolta';
-    aggiungi({ comm: p.comm, descr: p.descr || p.chiave || '', ore: p.ore, chiave: p.chiave, fonte: p.fonte });
+    aggiungi({ comm: p.comm, descr: p.descr != null ? p.descr : (p.chiave || ''), ore: p.ore, chiave: p.chiave, fonte: p.fonte });
   }
   function ricordaSinonimo(p, comm) {
     const nome = (p.chiave || '').trim();
@@ -649,7 +704,8 @@
     if (stato === 'chiediComm') {
       if (cmd && cmd.tipo === 'salta') { pending = null; stato = 'raccolta'; di('Ok, saltata. Altro?'); return; }
       let d = P.decidiCommessa(testo, idx);
-      for (const a of alts) { const x = P.decidiCommessa(a, idx); if (x.stato === 'ok') { d = x; break; } }
+      alts.forEach(a => { const x = P.decidiCommessa(a, idx); if (x.stato === 'ok' && (d.stato !== 'ok' || (P.pesoDi(idx, x.comm) > 0 && P.pesoDi(idx, d.comm) === 0))) d = x; });
+      registra(testo, alts, { commessa: d });
       if (d.stato === 'ok') { pending.comm = d.comm; pending.fonte = d.fonte; ricordaSinonimo(pending, d.comm); risolvi(pending); return; }
       if (d.stato === 'ambigua') { pending.dec = d; risolvi(pending); return; }
       di('Non trovo nemmeno «' + testo + '». Dimmi il numero di commessa, oppure salta.'); return;
@@ -668,10 +724,12 @@
     if (cmd && cmd.tipo === 'conferma') { di(sess.voci.length ? 'Dimmi la prossima attività, oppure fine.' : 'Dimmi la prima attività.'); return; }
     if (cmd && cmd.tipo === 'salta') { di('Ok. Altro?'); return; }
 
-    let r = P.interpretaAttivita(testo, idx);
-    if (r.commessa.stato !== 'ok' || r.ore == null) {
-      for (const a of alts.slice(1)) { const x = P.interpretaAttivita(a, idx); if (x.commessa.stato === 'ok' && (x.ore != null || r.ore == null)) { r = x; $('sentito').textContent = '«' + a + '»'; break; } }
-    }
+    // tra le trascrizioni alternative di Chrome scegli quella più plausibile: commessa trovata, tua, ore presenti
+    const voto = x => (x.commessa.stato === 'ok' ? 4 : x.commessa.stato === 'ambigua' ? 1 : 0) + (x.ore != null ? 2 : 0) +
+      (x.commessa.stato === 'ok' && P.pesoDi(idx, x.commessa.comm) > 0 ? 2 : 0);
+    let r = P.interpretaAttivita(testo, idx), rv = voto(r);
+    alts.slice(1).forEach(a => { const x = P.interpretaAttivita(a, idx), xv = voto(x); if (xv > rv + 1) { r = x; rv = xv; $('sentito').textContent = '«' + a + '»'; } });
+    registra(testo, alts, r);
     if (!r.chiave && r.ore == null) { di('Non ho capito. Dì per esempio: skybridge, quattro ore, revisione.'); return; }
     const d = r.commessa;
     risolvi({ chiave: r.chiave, descr: r.descr, ore: r.ore, comm: d.stato === 'ok' ? d.comm : null, fonte: d.fonte, dec: d });
@@ -709,7 +767,11 @@
     stato = 'salvataggio'; mostra('Salvo nel foglio…');
     try {
       const r = await chiama({ azione: 'scrivi', id: sess.id, data: sess.data, voci: sess.voci.map(v => ({ comm: v.comm, descr: v.descr, ore: v.ore })), nuoviSinonimi: sess.nuoviSinonimi });
-      if (dati) { dati.registrate = dati.registrate || {}; dati.registrate[sess.data] = r.righe; LS.set('ore_dati', dati); }
+      if (dati) {
+        dati.registrate = dati.registrate || {}; dati.registrate[sess.data] = r.righe;
+        dati.uso = dati.uso || {}; sess.voci.forEach(v => { dati.uso[v.comm] = (dati.uso[v.comm] || 0) + 1; });
+        LS.set('ore_dati', dati); idx = P.preparaIndice(dati);
+      }
       const n = sess.voci.length; sess = nuovaSessione(); salvaSess(); stato = 'raccolta';
       di('Salvato: ' + n + (n === 1 ? ' riga' : ' righe') + '. Totale della giornata ' + P.oreParlate(r.totale) + '. Buona serata.', false);
       setTimeout(ferma, 6000);
@@ -740,6 +802,11 @@
   $('impBtn').onclick = () => { $('imp').classList.toggle('vis'); $('cfgUrl').value = cfg.url; $('cfgTok').value = cfg.token; $('cfgRate').value = cfg.rate; };
   $('cfgSalva').onclick = () => { cfg.url = $('cfgUrl').value.trim(); cfg.token = $('cfgTok').value.trim(); cfg.rate = parseFloat($('cfgRate').value) || 1.1; LS.set('ore_cfg', cfg); caricaDati(true); };
   $('cfgAgg').onclick = () => caricaDati(true);
+  $('cfgLog').onclick = async () => {
+    const txt = JSON.stringify(LS.get('ore_log', []));
+    try { await navigator.clipboard.writeText(txt); $('cfgInfo').textContent = 'Registro copiato: incollalo nella chat con Claude.'; }
+    catch (e) { $('testo').value = txt; $('cfgInfo').textContent = 'Copia il testo dalla casella sopra.'; }
+  };
   $('cfgProva').onclick = () => di('Prova della voce. Quattro ore su quarantacinque ottantadue a.', false);
 
   render();
