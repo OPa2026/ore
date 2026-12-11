@@ -15,6 +15,8 @@
   .chip { background:var(--card); border:1px solid #2b343d; color:var(--tx); border-radius:999px; padding:6px 12px; font-size:15px; }
   #stato { margin:16px 0 6px; font-size:22px; font-weight:600; min-height:58px; }
   #sentito { color:var(--mu); font-size:15px; min-height:22px; font-style:italic; }
+  #scelte { display:grid; gap:8px; margin-top:12px; }
+  #scelte button { text-align:left; background:#22303c; border:1px solid var(--bl); color:var(--tx); border-radius:12px; padding:14px; font-size:16px; cursor:pointer; }
   #voci { list-style:none; padding:0; margin:16px 0 8px; display:grid; gap:8px; }
   #voci li { background:var(--card); border-radius:12px; padding:10px 12px; display:grid; grid-template-columns:auto 1fr auto auto; gap:10px; align-items:center; }
   .cod { font-weight:700; color:var(--bl); font-variant-numeric:tabular-nums; }
@@ -51,6 +53,7 @@
 
   <div id="stato">Tocca <b>Avvia</b> e detta le attività.</div>
   <div id="sentito"></div>
+  <div id="scelte"></div>
 
   <ul id="voci"></ul>
   <div id="tot"><span id="giaReg"></span><span>Totale dettato: <b id="totVal">0</b></span></div>
@@ -99,10 +102,43 @@
   const MESI = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre',
     'ottobre', 'novembre', 'dicembre'];
 
+  /* numeri in lettere (fino a 9999): "quarantacinque" -> 45, "quattromilacinquanta" -> 4050 */
+  const U = { zero: 0, uno: 1, un: 1, una: 1, due: 2, tre: 3, quattro: 4, cinque: 5, sei: 6, sette: 7, otto: 8, nove: 9 };
+  const T = { dieci: 10, undici: 11, dodici: 12, tredici: 13, quattordici: 14, quindici: 15, sedici: 16, diciassette: 17, diciotto: 18, diciannove: 19 };
+  const D = { venti: 20, trenta: 30, quaranta: 40, cinquanta: 50, sessanta: 60, settanta: 70, ottanta: 80, novanta: 90 };
+  function sotto100(s) {
+    if (s in U) return U[s]; if (s in T) return T[s];
+    for (const k in D) {
+      const el = k.slice(0, -1);                                   // forma elisa: vent-uno, quarant-otto
+      if (s === k) return D[k];
+      if (s.indexOf(k) === 0 && U[s.slice(k.length)] > 0) return D[k] + U[s.slice(k.length)];
+      if (s.indexOf(el) === 0 && (s.slice(el.length) === 'uno' || s.slice(el.length) === 'otto')) return D[k] + U[s.slice(el.length)];
+    }
+    return null;
+  }
+  function sotto1000(s) {
+    if (s === '') return 0;
+    const i = s.indexOf('cent');
+    if (i >= 0) {
+      const a = s.slice(0, i), r = s.slice(i + 4).replace(/^o(?!tt)/, '');
+      const m = a === '' ? 1 : U[a]; if (!(m >= 1) || a === 'uno' || a === 'un' || a === 'una') return null;
+      const v = r === '' ? 0 : sotto100(r); return v == null ? null : m * 100 + v;
+    }
+    return sotto100(s);
+  }
+  function numeroInLettere(w) {
+    if (!/^[a-z]{3,}$/.test(w)) return null;
+    let m;
+    if ((m = /^mille(.*)$/.exec(w))) { const r = sotto1000(m[1]); return r == null ? null : 1000 + r; }
+    if ((m = /^(.+?)mila(.*)$/.exec(w))) { const a = sotto100(m[1]), r = sotto1000(m[2]); return a >= 2 && r != null ? a * 1000 + r : null; }
+    return sotto1000(w);
+  }
   function norm(s) {
     return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+      .replace(/\b(\d{1,2})[.\s](\d{3})\b/g, '$1$2')                 // "4.050" (separatore migliaia) -> 4050
       .replace(/[’'`]/g, ' ').replace(/[^a-z0-9.,]+/g, ' ').replace(/(\D)[.,]|[.,](\D)/g, '$1 $2')
-      .replace(/[.,]$/,'').replace(/\s+/g, ' ').trim();
+      .replace(/[.,]$/, '').replace(/\s+/g, ' ').trim()
+      .split(' ').map(w => { const n = numeroInLettere(w); return n != null && n >= 10 ? String(n) : w; }).join(' ');
   }
   const compact = s => norm(s).replace(/[^a-z0-9]/g, '');
   const tokens = s => norm(s).split(' ').filter(t => t && !STOP.has(t));
@@ -189,6 +225,7 @@
   function preparaIndice(dati) {
     const codici = new Map();
     (dati.commesse || []).forEach(c => codici.set(String(c[0]).toLowerCase(), { comm: String(c[0]), descr: c[1], committente: c[2], comune: c[3], attivo: !!c[4], anno: c[5] }));
+    (dati.altri || []).forEach(c => { const k = String(c[0]).toLowerCase(); if (!codici.has(k)) codici.set(k, { comm: String(c[0]), descr: c[1], attivo: false }); });
     (dati.sinonimi || []).forEach(s => { const k = String(s.comm).toLowerCase(); if (!codici.has(k)) codici.set(k, { comm: String(s.comm), descr: s.desc || s.nome, attivo: true }); });
     const sin = (dati.sinonimi || []).filter(s => s.nome && s.comm).map(s => ({ ...s, comm: String(s.comm), tk: norm(s.nome).split(' '), cp: compact(s.nome) }));
     const ele = (dati.commesse || []).map(c => {
@@ -204,7 +241,7 @@
 
   /** trova un numero di commessa esplicito nel testo */
   function trovaCodice(testoNorm, idx) {
-    const re = /\b(?:commessa\s+)?(\d{2})\s?(\d{2})\b/g; let m;
+    const re = /\b(?:commessa\s+)?(\d{2})\s?(?:e\s|\/\s?|-\s?)?(\d{2})\b/g; let m;
     while ((m = re.exec(testoNorm))) {
       const base = m[1] + m[2];
       const end = m.index + m[0].length;
@@ -365,8 +402,10 @@
   /** risposta a una scelta "uno/due/tre" */
   function sceltaNumero(frase) {
     const t = norm(frase).replace(/^(la |il )?(numero |opzione )?/, '');
-    const m = { uno: 1, '1': 1, prima: 1, primo: 1, due: 2, '2': 2, seconda: 2, secondo: 2, tre: 3, '3': 3, terza: 3, terzo: 3 };
-    return m[t] || null;
+    const m = { uno: 1, un: 1, una: 1, '1': 1, prima: 1, primo: 1, due: 2, '2': 2, seconda: 2, secondo: 2, dove: 2, duo: 2,
+      tre: 3, '3': 3, terza: 3, terzo: 3 };
+    const k = t.replace(/\s(opzione|scelta)$/, '').trim();
+    return m[k] || null;
   }
   /** quale voce della lista corrisponde meglio a una chiave detta */
   function trovaVoce(voci, chiave, idx) {
@@ -466,12 +505,17 @@
   function ascolta() {
     if (!attivo || ascoltando) return;
     if (!SR) { mostra('Questo browser non riconosce la voce: usa Chrome, oppure scrivi nella casella.', 'warn'); return; }
-    rec = new SR(); rec.lang = 'it-IT'; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
+    rec = new SR(); rec.lang = 'it-IT'; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 5;
     let preso = false;
     rec.onresult = e => {
       let t = ''; for (let i = e.resultIndex; i < e.results.length; i++) t += e.results[i][0].transcript;
       $('sentito').textContent = '«' + t + '»';
-      if (e.results[e.results.length - 1].isFinal && !preso) { preso = true; silenzi = 0; try { rec.stop(); } catch (x) {} setTimeout(() => gestisci(t), 0); }
+      const ult = e.results[e.results.length - 1];
+      if (ult.isFinal && !preso) {
+        preso = true; silenzi = 0; try { rec.stop(); } catch (x) {}
+        const alt = []; for (let k = 0; k < ult.length; k++) alt.push(ult[k].transcript);
+        setTimeout(() => gestisci(t, alt), 0);
+      }
     };
     rec.onerror = e => {
       if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { ferma(); mostra('Microfono non consentito: autorizzalo nelle impostazioni del sito, oppure scrivi.', 'err'); }
@@ -494,7 +538,7 @@
   /* ---------------- dialogo ---------------- */
   function lettura(v) {
     const ds = v.descr ? ', ' + v.descr : '';
-    const nome = v.fonte === 'elenco' ? ' ' + (P.descrCommessa(idx, v.comm) || '').split(' - ')[0] : '';
+    const nome = v.fonte !== 'sinonimo' ? ' ' + (P.descrCommessa(idx, v.comm) || '').split(' - ')[0] : '';
     return P.codiceParlato(v.comm) + nome + ds + ', ' + P.oreParlate(v.ore);
   }
   function riepilogoParlato() {
@@ -506,6 +550,15 @@
   const AIUTO = 'Detta una attività alla volta: nome o numero della commessa, le ore, e una breve descrizione. Per esempio: skybridge, quattro ore, risposte al valutatore. Puoi dire ieri, oppure lunedì, per cambiare giorno. Quando hai finito dì fine, e poi conferma.';
 
   let annuncio = '';
+  function mostraScelte(cand) {
+    const box = $('scelte'); box.innerHTML = '';
+    (cand || []).forEach((c, i) => {
+      const b = document.createElement('button'); b.type = 'button';
+      b.textContent = (i + 1) + '. ' + c.comm + ' – ' + (c.nome || '');
+      b.onclick = () => { $('sentito').textContent = '«tocco: ' + c.comm + '»'; gestisci(String(i + 1)); };
+      box.appendChild(b);
+    });
+  }
   function aggiungi(v) {
     sess.voci.push(v); salvaSess();
     di(annuncio + lettura(v) + '. Altro?'); annuncio = '';
@@ -516,7 +569,8 @@
       const c = p.dec;
       if (c && c.stato === 'ambigua' && c.candidati.length) {
         pending = p; stato = 'scelta';
-        di('Per «' + p.chiave + '» intendi: ' + c.candidati.map((x, i) => ['uno', 'due', 'tre'][i] + ', ' + P.codiceParlato(x.comm) + ' ' + (x.nome || '').split(' - ')[0]).join('; ') + '? Dì il numero, oppure nessuna.');
+        mostraScelte(c.candidati);
+        di('Per «' + p.chiave + '» intendi: ' + c.candidati.map((x, i) => ['prima', 'seconda', 'terza'][i] + ', ' + P.codiceParlato(x.comm) + ' ' + (x.nome || '').split(' - ')[0]).join('; ') + '? Dì ' + (c.candidati.length > 2 ? 'prima, seconda o terza' : 'prima o seconda') + ', oppure il numero di commessa. Puoi anche toccarla.');
       } else {
         pending = p; stato = 'chiediComm';
         di('Non riconosco la commessa' + (p.chiave ? ' «' + p.chiave + '»' : '') + '. Dimmi il numero di commessa, oppure salta.');
@@ -535,8 +589,10 @@
     sess.nuoviSinonimi.push(s); dati.sinonimi.push(s); idx = P.preparaIndice(dati);
   }
 
-  function gestisci(testo) {
+  function gestisci(testo, alternative) {
     testo = String(testo || '').trim(); if (!testo) { ascolta(); return; }
+    const alts = [testo].concat((alternative || []).map(a => String(a).trim()).filter(a => a && a !== testo));
+    mostraScelte(null);
     if (!idx) { di('Non ho ancora l\'elenco commesse. Controlla la connessione e le impostazioni.', false); return; }
     let t = P.norm(testo);
     const cmd = P.comando(testo);
@@ -577,17 +633,23 @@
       pending.ore = o.ore; risolvi(pending); return;
     }
     if (stato === 'scelta') {
-      const n = P.sceltaNumero(testo);
-      if (n && pending.dec.candidati[n - 1]) {
-        const c = pending.dec.candidati[n - 1]; pending.comm = c.comm; pending.fonte = c.fonte;
-        risolvi(pending); return;
+      const cand = pending.dec.candidati;
+      let scelto = null;
+      for (const a of alts) { const n = P.sceltaNumero(a); if (n && cand[n - 1]) { scelto = cand[n - 1]; break; } }
+      if (!scelto) for (const a of alts) {                     // ha detto il numero di commessa (o le ultime due cifre)
+        const d = P.decidiCommessa(a, idx); const na = P.norm(a).replace(/\s/g, '');
+        scelto = cand.find(c => (d.stato === 'ok' && d.comm === c.comm) || (na.length >= 2 && /^\d+$/.test(na) && c.comm.replace(/[a-z]$/i, '').endsWith(na)));
+        if (scelto) break;
+        if (d.stato === 'ok' && d.esplicito) { scelto = { comm: d.comm, fonte: 'codice' }; break; }
       }
+      if (scelto) { pending.comm = scelto.comm; pending.fonte = scelto.fonte; risolvi(pending); return; }
       if (/^(nessuna|nessuno|nessuna delle due|nessuna delle tre|altra|un altra)$/.test(t)) { stato = 'chiediComm'; di('Dimmi il numero di commessa, oppure salta.'); return; }
       stato = 'chiediComm'; // prova a leggerlo come numero/nome
     }
     if (stato === 'chiediComm') {
       if (cmd && cmd.tipo === 'salta') { pending = null; stato = 'raccolta'; di('Ok, saltata. Altro?'); return; }
-      const d = P.decidiCommessa(testo, idx);
+      let d = P.decidiCommessa(testo, idx);
+      for (const a of alts) { const x = P.decidiCommessa(a, idx); if (x.stato === 'ok') { d = x; break; } }
       if (d.stato === 'ok') { pending.comm = d.comm; pending.fonte = d.fonte; ricordaSinonimo(pending, d.comm); risolvi(pending); return; }
       if (d.stato === 'ambigua') { pending.dec = d; risolvi(pending); return; }
       di('Non trovo nemmeno «' + testo + '». Dimmi il numero di commessa, oppure salta.'); return;
@@ -606,7 +668,10 @@
     if (cmd && cmd.tipo === 'conferma') { di(sess.voci.length ? 'Dimmi la prossima attività, oppure fine.' : 'Dimmi la prima attività.'); return; }
     if (cmd && cmd.tipo === 'salta') { di('Ok. Altro?'); return; }
 
-    const r = P.interpretaAttivita(testo, idx);
+    let r = P.interpretaAttivita(testo, idx);
+    if (r.commessa.stato !== 'ok' || r.ore == null) {
+      for (const a of alts.slice(1)) { const x = P.interpretaAttivita(a, idx); if (x.commessa.stato === 'ok' && (x.ore != null || r.ore == null)) { r = x; $('sentito').textContent = '«' + a + '»'; break; } }
+    }
     if (!r.chiave && r.ore == null) { di('Non ho capito. Dì per esempio: skybridge, quattro ore, revisione.'); return; }
     const d = r.commessa;
     risolvi({ chiave: r.chiave, descr: r.descr, ore: r.ore, comm: d.stato === 'ok' ? d.comm : null, fonte: d.fonte, dec: d });
