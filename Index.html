@@ -1,0 +1,685 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101418">
+<title>Ore OPa</title>
+<style>
+  :root { --bg:#101418; --card:#1b2229; --tx:#eef2f5; --mu:#8a98a6; --ac:#3fb37f; --wa:#e5a83b; --er:#e2574c; --bl:#4a9fe0; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin:0; background:var(--bg); color:var(--tx); font:17px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width:560px; margin:0 auto; padding:14px 14px 120px; }
+  header { display:flex; align-items:center; gap:10px; }
+  h1 { font-size:20px; margin:0; flex:1; letter-spacing:.3px; }
+  .chip { background:var(--card); border:1px solid #2b343d; color:var(--tx); border-radius:999px; padding:6px 12px; font-size:15px; }
+  #stato { margin:16px 0 6px; font-size:22px; font-weight:600; min-height:58px; }
+  #sentito { color:var(--mu); font-size:15px; min-height:22px; font-style:italic; }
+  #voci { list-style:none; padding:0; margin:16px 0 8px; display:grid; gap:8px; }
+  #voci li { background:var(--card); border-radius:12px; padding:10px 12px; display:grid; grid-template-columns:auto 1fr auto auto; gap:10px; align-items:center; }
+  .cod { font-weight:700; color:var(--bl); font-variant-numeric:tabular-nums; }
+  .ds { overflow:hidden; } .ds small { display:block; color:var(--mu); font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .h { font-weight:700; font-variant-numeric:tabular-nums; cursor:pointer; }
+  .x { background:none; border:0; color:var(--mu); font-size:22px; padding:0 4px; cursor:pointer; }
+  #tot { display:flex; justify-content:space-between; color:var(--mu); padding:0 4px; font-size:15px; }
+  #tot b { color:var(--tx); font-size:18px; }
+  .barra { position:fixed; left:0; right:0; bottom:0; background:linear-gradient(transparent, var(--bg) 30%); padding:18px 14px calc(14px + env(safe-area-inset-bottom)); }
+  .barra .in { max-width:560px; margin:0 auto; display:flex; gap:10px; align-items:center; }
+  #mic { width:76px; height:76px; border-radius:50%; border:0; background:var(--ac); color:#04150d; font-size:15px; font-weight:700; flex:none; cursor:pointer; box-shadow:0 0 0 0 rgba(63,179,127,.6); }
+  #mic.on { background:var(--er); color:#fff; }
+  #mic.ascolto { animation: pulse 1.2s infinite; }
+  @keyframes pulse { 0%{box-shadow:0 0 0 0 rgba(226,87,76,.55)} 70%{box-shadow:0 0 0 18px rgba(226,87,76,0)} 100%{box-shadow:0 0 0 0 rgba(226,87,76,0)} }
+  #salva { flex:1; height:56px; border-radius:14px; border:0; background:var(--bl); color:#fff; font-size:17px; font-weight:700; cursor:pointer; }
+  #salva:disabled { opacity:.35; }
+  form { display:flex; gap:8px; margin:14px 0; }
+  input { flex:1; background:var(--card); border:1px solid #2b343d; border-radius:10px; color:var(--tx); padding:11px 12px; font-size:16px; }
+  form button, .imp button { background:var(--card); border:1px solid #2b343d; color:var(--tx); border-radius:10px; padding:0 14px; font-size:15px; cursor:pointer; }
+  .imp { background:var(--card); border-radius:12px; padding:12px; margin-top:16px; display:none; gap:10px; }
+  .imp.vis { display:grid; } .imp label { font-size:13px; color:var(--mu); display:grid; gap:4px; }
+  .nota { color:var(--mu); font-size:13px; margin-top:18px; }
+  .warn { color:var(--wa); } .err { color:var(--er); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Ore OPa</h1>
+    <button class="chip" id="dataBtn" title="Cambia data">—</button>
+    <input type="date" id="dataIn" style="position:absolute;opacity:0;pointer-events:none;width:0">
+    <button class="chip" id="impBtn" aria-label="Impostazioni">⚙</button>
+  </header>
+
+  <div id="stato">Tocca <b>Avvia</b> e detta le attività.</div>
+  <div id="sentito"></div>
+
+  <ul id="voci"></ul>
+  <div id="tot"><span id="giaReg"></span><span>Totale dettato: <b id="totVal">0</b></span></div>
+
+  <form id="scritto" autocomplete="off">
+    <input id="testo" placeholder="…oppure scrivi: skybridge 4 ore revisione">
+    <button>Invia</button>
+  </form>
+
+  <div class="imp" id="imp">
+    <label>Indirizzo dello script (solo se la pagina non è aperta dallo script stesso)
+      <input id="cfgUrl" placeholder="https://script.google.com/macros/s/…/exec"></label>
+    <label>Chiave personale
+      <input id="cfgTok" placeholder="la chiave del registro di esecuzione"></label>
+    <label>Velocità voce (0.8–1.4)
+      <input id="cfgRate" type="number" step="0.1" min="0.6" max="1.6"></label>
+    <div style="display:flex;gap:8px">
+      <button id="cfgSalva" type="button">Salva impostazioni</button>
+      <button id="cfgAgg" type="button">Ricarica commesse</button>
+      <button id="cfgProva" type="button">Prova voce</button>
+    </div>
+    <div class="nota" id="cfgInfo"></div>
+  </div>
+
+  <p class="nota">Puoi dire: «skybridge, 4 ore, risposte al valutatore» · «ieri…» · «cambia NCR a 3 ore» · «cancella l'ultima» · «rileggi» · «fine» · «conferma» · «aiuto».</p>
+</main>
+
+<div class="barra"><div class="in">
+  <button id="mic">Avvia</button>
+  <button id="salva" disabled>Riepilogo e salva</button>
+</div></div>
+
+<script>
+/* Interpretazione delle frasi dettate — funzioni pure, usate dalla pagina e dai test */
+(function (root) {
+  'use strict';
+
+  const NUM = { un: 1, uno: 1, una: 1, due: 2, tre: 3, quattro: 4, cinque: 5, sei: 6, sette: 7, otto: 8,
+    nove: 9, dieci: 10, undici: 11, dodici: 12, tredici: 13, quattordici: 14 };
+  const FRAZ = { mezza: 0.5, mezzo: 0.5, 'un quarto': 0.25, 'tre quarti': 0.75, trenta: 0.5, '30': 0.5,
+    quindici: 0.25, '15': 0.25, quarantacinque: 0.75, '45': 0.75 };
+  const STOP = new Set(('di del della dello dei degli delle per il lo la i gli le un una uno e ed a ad al alla allo ai agli alle ' +
+    'in nel nella nei su sul sulla con da dal dalla commessa lavoro lavorato ho fatto ore ora poi anche ' +
+    'call riunione meeting cantiere sopralluogo progetto verifica via').split(' '));
+  const GIORNI = ['domenica', 'lunedi', 'martedi', 'mercoledi', 'giovedi', 'venerdi', 'sabato'];
+  const MESI = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre',
+    'ottobre', 'novembre', 'dicembre'];
+
+  function norm(s) {
+    return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+      .replace(/[’'`]/g, ' ').replace(/[^a-z0-9.,]+/g, ' ').replace(/(\D)[.,]|[.,](\D)/g, '$1 $2')
+      .replace(/[.,]$/,'').replace(/\s+/g, ' ').trim();
+  }
+  const compact = s => norm(s).replace(/[^a-z0-9]/g, '');
+  const tokens = s => norm(s).split(' ').filter(t => t && !STOP.has(t));
+
+  function lev(a, b) {
+    if (a === b) return 0;
+    const m = a.length, n = b.length; if (!m || !n) return m || n;
+    let p = Array.from({ length: n + 1 }, (_, i) => i);
+    for (let i = 1; i <= m; i++) {
+      const c = [i];
+      for (let j = 1; j <= n; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      p = c;
+    }
+    return p[n];
+  }
+  const simile = (a, b) => 1 - lev(a, b) / Math.max(a.length, b.length);
+
+  /* ---------- ore ---------- */
+  const numRe = '(\\d+(?:[.,]\\d+)?|' + Object.keys(NUM).join('|') + ')';
+  const frazRe = '(mezza|mezzo|un quarto|tre quarti|trenta|30|quindici|15|quarantacinque|45)';
+  const RE_ORE = [
+    new RegExp('\\bmezz?\\s?ora\\b'),                                                   // mezz'ora
+    new RegExp('\\b' + numRe + '\\s*(?:ore|ora|h)\\b(?:\\s*e\\s*' + frazRe + '\\b)?'), // 4 ore (e mezza)
+    new RegExp('\\b' + numRe + '\\s*e\\s*' + frazRe + '\\b(?:\\s*(?:ore|ora|h)\\b)?'),  // 4 e mezza (ore)
+  ];
+  function valNum(t) { return NUM[t] != null ? NUM[t] : parseFloat(t.replace(',', '.')); }
+  function trovaOre(testoNorm) {
+    let best = null;
+    RE_ORE.forEach((re, k) => {
+      const m = re.exec(testoNorm);
+      if (!m) return;
+      let ore = k === 0 ? 0.5 : valNum(m[1]) + (m[2] ? FRAZ[m[2]] : 0);
+      if (k === 1 && m[1] && /^\d{3,}$/.test(m[1])) return;
+      if (!(ore > 0 && ore <= 16)) return;
+      if (!best || m.index < best.start) best = { ore: Math.round(ore * 4) / 4, start: m.index, end: m.index + m[0].length };
+    });
+    return best;
+  }
+  function oreParlate(h) {
+    const i = Math.floor(h), f = Math.round((h - i) * 4) / 4;
+    const fr = { 0.25: ' e un quarto', 0.5: ' e mezza', 0.75: ' e tre quarti' }[f] || '';
+    if (i === 0) return f === 0.5 ? "mezz'ora" : f === 0.25 ? "un quarto d'ora" : "tre quarti d'ora";
+    return (i === 1 ? "un'ora" : i + ' ore') + fr;
+  }
+  function codiceParlato(c) {
+    const m = /^(\d{2})(\d{2})([a-z]?)$/i.exec(String(c));
+    return m ? (m[1] + ' ' + m[2] + (m[3] ? ' ' + m[3] : '')) : String(c);
+  }
+
+  /* ---------- date ---------- */
+  function iso(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+  function dataParlata(isoS, oggi) {
+    const [y, m, g] = isoS.split('-').map(Number); const d = new Date(y, m - 1, g);
+    const diff = Math.round((new Date(oggi.getFullYear(), oggi.getMonth(), oggi.getDate()) - d) / 864e5);
+    const base = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'][d.getDay()] + ' ' + g + ' ' + MESI[m - 1];
+    return diff === 0 ? 'oggi, ' + base : diff === 1 ? 'ieri, ' + base : base;
+  }
+  /** cerca un'indicazione di data all'inizio della frase; restituisce {data, resto} o null */
+  function trovaData(testoNorm, oggi) {
+    const t = testoNorm.replace(/^(data|registra per|per|segna per)\s+/, '');
+    const o = new Date(oggi.getFullYear(), oggi.getMonth(), oggi.getDate());
+    let m;
+    const out = (d, len) => ({ data: iso(d), resto: t.slice(len).trim() });
+    if ((m = /^(oggi)\b/.exec(t))) return out(o, m[0].length);
+    if ((m = /^(l altro ieri|l altroieri|altro ieri|altroieri)\b/.exec(t))) { const d = new Date(o); d.setDate(d.getDate() - 2); return out(d, m[0].length); }
+    if ((m = /^(ieri)\b/.exec(t))) { const d = new Date(o); d.setDate(d.getDate() - 1); return out(d, m[0].length); }
+    if ((m = new RegExp('^(?:(?:lo |il )?scorso |la scorsa )?(' + GIORNI.join('|') + ')(?: scorso| scorsa)?\\b').exec(t))) {
+      const gi = GIORNI.indexOf(m[1]); const d = new Date(o);
+      while (d.getDay() !== gi) d.setDate(d.getDate() - 1);
+      return out(d, m[0].length);
+    }
+    if ((m = new RegExp('^(?:il |giorno )?(\\d{1,2}|primo)(?: (' + MESI.join('|') + '))?\\b').exec(t)) && (m[2] || /^giorno/.test(t))) {
+      const g = m[1] === 'primo' ? 1 : parseInt(m[1], 10);
+      let d = new Date(o.getFullYear(), m[2] ? MESI.indexOf(m[2]) : o.getMonth(), g);
+      if (d > o) d = new Date(d.getFullYear() - (m[2] ? 1 : 0), m[2] ? d.getMonth() : d.getMonth() - 1, g);
+      if (d.getDate() !== g) return null;
+      return out(d, m[0].length);
+    }
+    return null;
+  }
+
+  /* ---------- commesse ---------- */
+  /** dati = {sinonimi:[{nome,comm,desc}], commesse:[[cod,descr,committente,comune,attivo,anno]]} */
+  function preparaIndice(dati) {
+    const codici = new Map();
+    (dati.commesse || []).forEach(c => codici.set(String(c[0]).toLowerCase(), { comm: String(c[0]), descr: c[1], committente: c[2], comune: c[3], attivo: !!c[4], anno: c[5] }));
+    (dati.sinonimi || []).forEach(s => { const k = String(s.comm).toLowerCase(); if (!codici.has(k)) codici.set(k, { comm: String(s.comm), descr: s.desc || s.nome, attivo: true }); });
+    const sin = (dati.sinonimi || []).filter(s => s.nome && s.comm).map(s => ({ ...s, comm: String(s.comm), tk: norm(s.nome).split(' '), cp: compact(s.nome) }));
+    const ele = (dati.commesse || []).map(c => {
+      const testo = [c[1], c[2], c[3], c[6] || ''].join(' ');
+      return { comm: String(c[0]), descr: c[1], committente: c[2], attivo: !!c[4], anno: c[5] || 0, tk: Array.from(new Set(tokens(testo).filter(t => t.length >= 3))) };
+    });
+    return { codici, sin, ele, annoMax: Math.max(0, ...ele.map(e => e.anno || 0)) };
+  }
+  function descrCommessa(idx, comm) {
+    const c = idx.codici.get(String(comm).toLowerCase());
+    return c ? c.descr : '';
+  }
+
+  /** trova un numero di commessa esplicito nel testo */
+  function trovaCodice(testoNorm, idx) {
+    const re = /\b(?:commessa\s+)?(\d{2})\s?(\d{2})\b/g; let m;
+    while ((m = re.exec(testoNorm))) {
+      const base = m[1] + m[2];
+      const end = m.index + m[0].length;
+      const suf = /^\s?([a-z])\b/.exec(testoNorm.slice(end));
+      if (suf && idx.codici.has(base + suf[1])) return { comm: base + suf[1], start: m.index, end: end + suf[0].length };
+      if (idx.codici.has(base)) return { comm: base, start: m.index, end };
+    }
+    // codici non numerici (es. "Ca", "HR") detti come "commessa hr"
+    const m2 = /\bcommessa\s+([a-z]{1,5})\b/.exec(testoNorm);
+    if (m2 && idx.codici.has(m2[1])) return { comm: idx.codici.get(m2[1]).comm, start: m2.index, end: m2.index + m2[0].length };
+    return null;
+  }
+
+  /** candidati commessa per una frase; restituisce [{comm, nome, punteggio, fonte, len}] ordinati */
+  function cercaCommessa(chiave, idx) {
+    const kn = norm(chiave); const kt = kn.split(' ').filter(Boolean); const kc = compact(chiave);
+    const ktSig = tokens(chiave).filter(t => t.length >= 3);
+    const cand = new Map();
+    const metti = (comm, punteggio, fonte, nome, len) => {
+      const k = comm.toLowerCase(); const prev = cand.get(k);
+      if (!prev || punteggio > prev.punteggio || (punteggio === prev.punteggio && len > prev.len)) cand.set(k, { comm, punteggio, fonte, nome, len });
+    };
+    // 1. sinonimi: frase contenuta (anche senza spazi) o somiglianza parola per parola
+    idx.sin.forEach(s => {
+      let p = 0;
+      const contiene = s.tk.every(t => kt.includes(t)) || (s.cp.length >= 4 && kc.includes(s.cp));
+      if (contiene) p = 1;
+      else {
+        const sig = s.tk.filter(t => t.length >= 3 && !STOP.has(t));
+        if (sig.length) {
+          const ok = sig.filter(t => kt.some(k => k.length >= 3 && simile(t, k) >= 0.75) ||
+            (t.length >= 6 && kt.some((k, i) => i < kt.length - 1 && simile(t, k + kt[i + 1]) >= 0.75))).length;
+          p = 0.85 * ok / sig.length;
+        }
+      }
+      if (p > 0) metti(s.comm, p, 'sinonimo', s.nome, s.cp.length);
+    });
+    // 2. elenco commesse
+    if (ktSig.length) {
+      idx.ele.forEach(e => {
+        let ok = 0;
+        ktSig.forEach(k => { if (e.tk.some(t => t === k || (k.length >= 5 && simile(t, k) >= 0.8))) ok++; });
+        if (!ok) return;
+        let p = 0.8 * ok / ktSig.length;
+        if (e.attivo) p += 0.04;
+        if (idx.annoMax && e.anno) p += 0.04 * Math.max(0, 1 - (idx.annoMax - e.anno) / 5);
+        const n = parseInt(e.comm, 10); if (n) p += n / 1e7;   // a parità, la commessa più recente
+        metti(e.comm, Math.min(p, 0.95), 'elenco', e.descr, 0);
+      });
+    }
+    return Array.from(cand.values()).sort((a, b) => b.punteggio - a.punteggio || b.len - a.len);
+  }
+
+  /** decide: {stato:'ok'|'ambigua'|'sconosciuta', comm, candidati} */
+  function decidiCommessa(chiave, idx) {
+    const tn = norm(chiave);
+    if (tn && !/\s/.test(tn) && idx.codici.has(tn)) return { stato: 'ok', comm: idx.codici.get(tn).comm, fonte: 'codice', esplicito: true, codSpan: { start: 0, end: tn.length } };
+    const cod = trovaCodice(tn, idx);
+    if (cod) return { stato: 'ok', comm: cod.comm, fonte: 'codice', esplicito: true, codSpan: cod };
+    const c = cercaCommessa(chiave, idx);
+    if (!c.length) return { stato: 'sconosciuta', candidati: [] };
+    const [a, b] = c;
+    if (a.punteggio >= 0.99 && (!b || b.punteggio < 0.99 || a.len > b.len)) return { stato: 'ok', comm: a.comm, fonte: a.fonte, nome: a.nome };
+    if (a.punteggio >= 0.6 && (!b || a.punteggio - b.punteggio >= 0.15)) return { stato: 'ok', comm: a.comm, fonte: a.fonte, nome: a.nome };
+    if (a.punteggio >= 0.35) return { stato: 'ambigua', candidati: c.slice(0, 3) };
+    return { stato: 'sconosciuta', candidati: c.slice(0, 3) };
+  }
+
+  const PULISCI_INIZIO = /^(?:(?:poi|e poi|allora|ok|dunque|ho lavorato|lavorato|ho fatto|fatto|ho|commessa|sulla|sul|su|per|alla|al|di|e)\s+)+/;
+  const pulisci = s => s.replace(/^[\s,;:.\-]+|[\s,;:.\-]+$/g, '').replace(PULISCI_INIZIO, '')
+    .replace(/(?:\s+(?:per|di|da|circa|per circa|tipo|e))+$/, '').replace(/^[\s,;:.\-]+/, '').trim();
+
+  /** interpreta una frase di attività: {chiave, descr, ore, commessa:{...}} */
+  function interpretaAttivita(frase, idx) {
+    const raw = String(frase || '').trim();
+    const tn = norm(raw);
+    const o = trovaOre(tn);
+    let prima = tn, dopo = '';
+    if (o) { prima = tn.slice(0, o.start); dopo = tn.slice(o.end); }
+    prima = pulisci(prima); dopo = pulisci(dopo);
+    let chiave, descr, dec;
+    if (prima) {
+      chiave = prima; dec = decidiCommessa(chiave, idx); descr = dopo;
+      if (dec.stato !== 'ok' && dopo) {           // magari la commessa è detta dopo le ore
+        const d2 = decidiCommessa(prima + ' ' + dopo, idx);
+        if (d2.stato === 'ok') { dec = d2; }
+      }
+    } else {
+      chiave = dopo; dec = decidiCommessa(chiave, idx); descr = '';
+    }
+    // descrizione: se manca, usa il testo della chiave (senza il numero di commessa) o il nome del sinonimo
+    if (!descr) {
+      let d = chiave;
+      if (dec.codSpan) d = pulisci((d.slice(0, dec.codSpan.start) + ' ' + d.slice(dec.codSpan.end)).trim());
+      if (!d && dec.stato === 'ok') {
+        const s = idx.sin.find(x => x.comm.toLowerCase() === String(dec.comm).toLowerCase());
+        d = s ? (s.desc || s.nome) : '';
+      }
+      descr = d;
+    } else if (dec.codSpan && !prima) {
+      descr = pulisci(descr.slice(0, dec.codSpan.start) + ' ' + descr.slice(dec.codSpan.end));
+    }
+    // se la commessa è stata detta per nome (non per numero), il nome entra nella descrizione: "NCR call"
+    descr = recuperaOriginale(descr, raw);
+    if (prima && dopo && !dec.esplicito) descr = recuperaOriginale(prima, raw) + ' ' + descr;
+    descr = ripristinaMaiuscole(descr, raw, idx);
+    chiave = recuperaOriginale(chiave, raw);
+    return { testo: raw, chiave, descr, ore: o ? o.ore : null, commessa: dec };
+  }
+
+  /** ritrova nel testo dettato le parole originali (maiuscole, accenti) corrispondenti a un pezzo normalizzato */
+  function recuperaOriginale(pezzo, raw) {
+    if (!pezzo) return pezzo;
+    const rw = String(raw).split(/\s+/).filter(Boolean);
+    const flat = []; rw.forEach((w, i) => norm(w).split(' ').filter(Boolean).forEach(t => flat.push({ t, i })));
+    const pt = pezzo.split(' ').filter(Boolean);
+    for (let s = 0; s + pt.length <= flat.length; s++) {
+      if (pt.every((x, k) => flat[s + k].t === x)) {
+        const a = flat[s].i, b = flat[s + pt.length - 1].i;
+        return rw.slice(a, b + 1).join(' ').replace(/^[\s,;:.\-]+|[\s,;:.\-]+$/g, '');
+      }
+    }
+    return pezzo;
+  }
+  /** riporta i nomi noti (sinonimi) con le maiuscole originali, es. "ncr" -> "NCR" */
+  function ripristinaMaiuscole(descr, raw, idx) {
+    if (!descr) return descr;
+    let out = descr;
+    idx.sin.forEach(s => {
+      const re = new RegExp('\\b' + norm(s.nome).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'gi');
+      out = out.replace(re, s.nome);
+    });
+    return out.charAt(0).toUpperCase() === out.charAt(0) ? out : out;
+  }
+
+  /* ---------- comandi ---------- */
+  const CMD = {
+    fine: /^(fine|finito|ho finito|basta|basta cosi|nient altro|niente altro|nientaltro|nessun altra|nessuna|no|no grazie|e tutto|e basta|stop dettatura|chiudi|riepilogo|totale)$/,
+    conferma: /^(si|conferma|confermo|confermato|ok|okay|va bene|salva|salvalo|scrivi|registra|esatto|perfetto|si conferma|si confermo|si salva|vai)$/,
+    annullaTutto: /^(annulla|annulla tutto|cancella tutto|ricomincia|elimina tutto)$/,
+    annullaUltima: /^(cancella|togli|elimina|annulla) (l ultima|ultima|l ultima voce|ultima voce|l ultima riga|ultima riga)$/,
+    rileggi: /^(rileggi|ripeti|leggi|rileggimi|cosa ho detto|elenca)$/,
+    esci: /^(esci|chiudi app|termina|arrivederci|ciao)$/,
+    salta: /^(salta|lascia stare|lascia perdere|ignora|niente)$/,
+    aiuto: /^(aiuto|help|come funziona|cosa posso dire)$/,
+  };
+  function comando(frase) {
+    const t = norm(frase);
+    for (const k of Object.keys(CMD)) if (CMD[k].test(t)) return { tipo: k };
+    let m;
+    if ((m = /^(?:cambia|modifica|correggi|metti)\s+(.+?)\s+(?:a|in|con|su|da)\s+(.+)$/.exec(t))) {
+      const o = trovaOre(m[2]);
+      if (o) return { tipo: 'cambiaOre', chiave: m[1], ore: o.ore };
+    }
+    if ((m = /^(?:cancella|togli|elimina|rimuovi)\s+(.+)$/.exec(t))) return { tipo: 'cancella', chiave: m[1] };
+    return null;
+  }
+  /** risposta a una scelta "uno/due/tre" */
+  function sceltaNumero(frase) {
+    const t = norm(frase).replace(/^(la |il )?(numero |opzione )?/, '');
+    const m = { uno: 1, '1': 1, prima: 1, primo: 1, due: 2, '2': 2, seconda: 2, secondo: 2, tre: 3, '3': 3, terza: 3, terzo: 3 };
+    return m[t] || null;
+  }
+  /** quale voce della lista corrisponde meglio a una chiave detta */
+  function trovaVoce(voci, chiave, idx) {
+    const kn = norm(chiave); let best = -1, bs = 0;
+    voci.forEach((v, i) => {
+      const testo = norm([v.descr, v.chiave, v.comm, descrCommessa(idx, v.comm)].join(' '));
+      const kt = kn.split(' ').filter(t => t.length >= 2 && !STOP.has(t));
+      if (!kt.length) return;
+      const s = kt.filter(k => testo.split(' ').some(t => t === k || (k.length >= 4 && simile(t, k) >= 0.75))).length / kt.length
+        + (compact(chiave) && compact(v.comm) === compact(chiave) ? 1 : 0);
+      if (s > bs) { bs = s; best = i; }
+    });
+    return bs >= 0.5 ? best : -1;
+  }
+
+  const api = { norm, compact, tokens, trovaOre, oreParlate, codiceParlato, trovaData, dataParlata, iso,
+    preparaIndice, cercaCommessa, decidiCommessa, interpretaAttivita, comando, sceltaNumero, trovaVoce, trovaCodice, descrCommessa };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.OreParser = api;
+})(typeof window !== 'undefined' ? window : this);
+
+</script>
+<script>
+(function () {
+  'use strict';
+  const P = window.OreParser;
+  const $ = id => document.getElementById(id);
+  const LS = {
+    get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  };
+  const cfg = Object.assign({ url: '', token: '', rate: 1.1 }, LS.get('ore_cfg', {}));
+
+  let dati = LS.get('ore_dati', null), idx = dati ? P.preparaIndice(dati) : null;
+  const oggi = () => new Date();
+  let sess = LS.get('ore_sessione', null) || nuovaSessione();
+  let stato = 'raccolta', pending = null, attivo = false, ascoltando = false, rec = null, silenzi = 0, wake = null;
+
+  function nuovaSessione() { return { id: 'S' + Date.now(), data: P.iso(new Date()), voci: [], nuoviSinonimi: [] }; }
+  function salvaSess() { LS.set('ore_sessione', sess.voci.length ? sess : null); render(); }
+
+  /* ---------------- interfaccia ---------------- */
+  function render() {
+    $('dataBtn').textContent = P.dataParlata(sess.data, oggi());
+    const ul = $('voci'); ul.innerHTML = '';
+    sess.voci.forEach((v, i) => {
+      const li = document.createElement('li');
+      li.innerHTML = '<span class="cod"></span><span class="ds"><span class="d"></span><small></small></span><span class="h" title="Cambia ore"></span><button class="x" aria-label="Elimina">×</button>';
+      li.querySelector('.cod').textContent = v.comm;
+      li.querySelector('.d').textContent = v.descr || '—';
+      li.querySelector('small').textContent = P.descrCommessa(idx || P.preparaIndice({}), v.comm);
+      li.querySelector('.h').textContent = fmtOre(v.ore);
+      li.querySelector('.h').onclick = () => { const n = prompt('Ore per ' + v.comm, String(v.ore).replace('.', ',')); if (n) { const o = parseFloat(n.replace(',', '.')); if (o > 0 && o <= 16) { v.ore = o; salvaSess(); } } };
+      li.querySelector('.x').onclick = () => { sess.voci.splice(i, 1); salvaSess(); };
+      ul.appendChild(li);
+    });
+    $('totVal').textContent = fmtOre(totale());
+    const gia = giaRegistrate();
+    $('giaReg').textContent = gia ? 'Già nel foglio: ' + fmtOre(gia) : '';
+    $('salva').disabled = !sess.voci.length;
+  }
+  const fmtOre = h => (Math.round(h * 100) / 100).toString().replace('.', ',') + ' h';
+  const totale = () => sess.voci.reduce((s, v) => s + v.ore, 0);
+  function giaRegistrate() { const g = dati && dati.registrate && dati.registrate[sess.data]; return g ? g.reduce((s, r) => s + (+r.ore || 0), 0) : 0; }
+  function mostra(t, cls) { $('stato').textContent = t; $('stato').className = cls || ''; }
+
+  /* ---------------- voce ---------------- */
+  let vocePref = null;
+  function scegliVoce() {
+    const vs = speechSynthesis.getVoices().filter(v => /^it/i.test(v.lang));
+    vocePref = vs.find(v => /google/i.test(v.name)) || vs[0] || null;
+  }
+  if ('speechSynthesis' in window) { scegliVoce(); speechSynthesis.onvoiceschanged = scegliVoce; }
+
+  function beep() {
+    try {
+      const A = window.__ac || (window.__ac = new (window.AudioContext || window.webkitAudioContext)());
+      const o = A.createOscillator(), g = A.createGain(); o.frequency.value = 880; g.gain.value = 0.08;
+      o.connect(g); g.connect(A.destination); o.start(); o.stop(A.currentTime + 0.12);
+    } catch (e) {}
+  }
+
+  function di(testo, poiAscolta) {
+    if (poiAscolta === undefined) poiAscolta = true;
+    mostra(testo);
+    if (!('speechSynthesis' in window)) { if (poiAscolta) ascolta(); return; }
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(testo.replace(/\bh\b/g, 'ore'));
+    u.lang = 'it-IT'; if (vocePref) u.voice = vocePref; u.rate = +cfg.rate || 1.1;
+    let fatto = false;
+    const dopo = () => { if (fatto) return; fatto = true; clearTimeout(t); if (poiAscolta && attivo) setTimeout(ascolta, 250); };
+    const t = setTimeout(dopo, 2500 + testo.length * 85);   // Chrome a volte non segnala la fine
+    u.onend = dopo; u.onerror = dopo;
+    speechSynthesis.speak(u);
+  }
+
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  function ascolta() {
+    if (!attivo || ascoltando) return;
+    if (!SR) { mostra('Questo browser non riconosce la voce: usa Chrome, oppure scrivi nella casella.', 'warn'); return; }
+    rec = new SR(); rec.lang = 'it-IT'; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
+    let preso = false;
+    rec.onresult = e => {
+      let t = ''; for (let i = e.resultIndex; i < e.results.length; i++) t += e.results[i][0].transcript;
+      $('sentito').textContent = '«' + t + '»';
+      if (e.results[e.results.length - 1].isFinal && !preso) { preso = true; silenzi = 0; try { rec.stop(); } catch (x) {} setTimeout(() => gestisci(t), 0); }
+    };
+    rec.onerror = e => {
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { ferma(); mostra('Microfono non consentito: autorizzalo nelle impostazioni del sito, oppure scrivi.', 'err'); }
+    };
+    rec.onend = () => {
+      ascoltando = false; $('mic').classList.remove('ascolto');
+      if (!preso && attivo) {
+        silenzi++;
+        if (silenzi < 3) setTimeout(ascolta, 200);
+        else { silenzi = 0; attivo = false; aggiornaMic(); mostra('In pausa. Tocca Avvia per continuare.'); }
+      }
+    };
+    try { rec.start(); ascoltando = true; $('mic').classList.add('ascolto'); beep(); } catch (e) { ascoltando = false; }
+  }
+  function ferma() { attivo = false; try { rec && rec.abort(); } catch (e) {} ascoltando = false; if ('speechSynthesis' in window) speechSynthesis.cancel(); aggiornaMic(); rilasciaSchermo(); }
+  function aggiornaMic() { $('mic').textContent = attivo ? 'Pausa' : 'Avvia'; $('mic').classList.toggle('on', attivo); if (!attivo) $('mic').classList.remove('ascolto'); }
+  async function tieniSchermo() { try { if ('wakeLock' in navigator) wake = await navigator.wakeLock.request('screen'); } catch (e) {} }
+  function rilasciaSchermo() { try { wake && wake.release(); } catch (e) {} wake = null; }
+
+  /* ---------------- dialogo ---------------- */
+  function lettura(v) {
+    const ds = v.descr ? ', ' + v.descr : '';
+    const nome = v.fonte === 'elenco' ? ' ' + (P.descrCommessa(idx, v.comm) || '').split(' - ')[0] : '';
+    return P.codiceParlato(v.comm) + nome + ds + ', ' + P.oreParlate(v.ore);
+  }
+  function riepilogoParlato() {
+    const gia = giaRegistrate(), tot = totale();
+    let s = 'Per ' + P.dataParlata(sess.data, oggi()) + ': ' + sess.voci.map(lettura).join('; ') + '. Totale ' + P.oreParlate(tot) + '.';
+    if (gia) s += ' Nel foglio c\'erano già ' + P.oreParlate(gia) + ', totale giornata ' + P.oreParlate(gia + tot) + '.';
+    return s;
+  }
+  const AIUTO = 'Detta una attività alla volta: nome o numero della commessa, le ore, e una breve descrizione. Per esempio: skybridge, quattro ore, risposte al valutatore. Puoi dire ieri, oppure lunedì, per cambiare giorno. Quando hai finito dì fine, e poi conferma.';
+
+  let annuncio = '';
+  function aggiungi(v) {
+    sess.voci.push(v); salvaSess();
+    di(annuncio + lettura(v) + '. Altro?'); annuncio = '';
+  }
+
+  function risolvi(p) {
+    if (!p.comm) {
+      const c = p.dec;
+      if (c && c.stato === 'ambigua' && c.candidati.length) {
+        pending = p; stato = 'scelta';
+        di('Per «' + p.chiave + '» intendi: ' + c.candidati.map((x, i) => ['uno', 'due', 'tre'][i] + ', ' + P.codiceParlato(x.comm) + ' ' + (x.nome || '').split(' - ')[0]).join('; ') + '? Dì il numero, oppure nessuna.');
+      } else {
+        pending = p; stato = 'chiediComm';
+        di('Non riconosco la commessa' + (p.chiave ? ' «' + p.chiave + '»' : '') + '. Dimmi il numero di commessa, oppure salta.');
+      }
+      return;
+    }
+    if (p.ore == null) { pending = p; stato = 'chiediOre'; di('Quante ore su ' + P.codiceParlato(p.comm) + (p.descr ? ', ' + p.descr : '') + '?'); return; }
+    pending = null; stato = 'raccolta';
+    aggiungi({ comm: p.comm, descr: p.descr || p.chiave || '', ore: p.ore, chiave: p.chiave, fonte: p.fonte });
+  }
+  function ricordaSinonimo(p, comm) {
+    const nome = (p.chiave || '').trim();
+    if (!nome || /\d{3}/.test(nome) || nome.length < 3) return;
+    if ((dati.sinonimi || []).some(s => P.norm(s.nome) === P.norm(nome))) return;
+    const s = { nome, comm, desc: p.descr || nome };
+    sess.nuoviSinonimi.push(s); dati.sinonimi.push(s); idx = P.preparaIndice(dati);
+  }
+
+  function gestisci(testo) {
+    testo = String(testo || '').trim(); if (!testo) { ascolta(); return; }
+    if (!idx) { di('Non ho ancora l\'elenco commesse. Controlla la connessione e le impostazioni.', false); return; }
+    let t = P.norm(testo);
+    const cmd = P.comando(testo);
+
+    // comandi validi sempre
+    if (cmd) {
+      if (cmd.tipo === 'esci') { di('Ok, chiudo. La dettatura resta in memoria.', false); setTimeout(ferma, 2500); return; }
+      if (cmd.tipo === 'aiuto') { di(AIUTO); return; }
+      if (cmd.tipo === 'rileggi') { di(sess.voci.length ? riepilogoParlato() : 'Non hai ancora dettato nulla.'); return; }
+      if (cmd.tipo === 'annullaUltima') { const v = sess.voci.pop(); salvaSess(); pending = null; stato = 'raccolta'; di(v ? 'Tolta: ' + lettura(v) + '. Altro?' : 'Non c\'è nulla da togliere.'); return; }
+      if (cmd.tipo === 'annullaTutto') { sess = nuovaSessione(); salvaSess(); pending = null; stato = 'raccolta'; di('Ho cancellato tutto. Ricominciamo: dimmi la prima attività.'); return; }
+      if (cmd.tipo === 'cambiaOre') {
+        const i = P.trovaVoce(sess.voci, cmd.chiave, idx);
+        if (i < 0) { di('Non trovo «' + cmd.chiave + '» tra le voci.'); return; }
+        sess.voci[i].ore = cmd.ore; salvaSess(); di('Corretto: ' + lettura(sess.voci[i]) + '.' + (stato === 'conferma' ? ' Totale ' + P.oreParlate(totale()) + '. Confermi?' : ' Altro?')); return;
+      }
+      if (cmd.tipo === 'cancella' && stato !== 'chiediComm') {
+        const i = P.trovaVoce(sess.voci, cmd.chiave, idx);
+        if (i >= 0) { const v = sess.voci.splice(i, 1)[0]; salvaSess(); di('Tolta: ' + lettura(v) + '.' + (stato === 'conferma' ? ' Totale ' + P.oreParlate(totale()) + '. Confermi?' : ' Altro?')); return; }
+      }
+    }
+
+    if (/^(domani|dopodomani)\b/.test(t)) { di('Non posso registrare ore nel futuro.'); return; }
+    // cambio data all'inizio della frase
+    const dt = P.trovaData(t, oggi());
+    if (dt && stato !== 'chiediOre' && stato !== 'scelta') {
+      if (dt.data > P.iso(oggi())) { di('Non posso registrare ore nel futuro.'); return; }
+      const cambia = dt.data !== sess.data; sess.data = dt.data; salvaSess();
+      if (!dt.resto) { di((cambia ? 'Ok, registro per ' : 'Registro per ') + P.dataParlata(sess.data, oggi()) + '. ' + (giaRegistrate() ? 'Nel foglio ci sono già ' + P.oreParlate(giaRegistrate()) + '. ' : '') + 'Dimmi le attività.'); return; }
+      if (cambia) annuncio = 'Per ' + P.dataParlata(sess.data, oggi()) + ': ';
+      testo = recuperaResto(testo, dt.resto); t = dt.resto;
+    }
+
+    if (stato === 'chiediOre') {
+      const o = P.trovaOre(t) || P.trovaOre(t + ' ore');
+      if (cmd && (cmd.tipo === 'salta' || cmd.tipo === 'fine')) { pending = null; stato = 'raccolta'; if (cmd.tipo === 'fine') { gestisci('fine'); return; } di('Ok, saltata. Altro?'); return; }
+      if (!o) { di('Non ho capito le ore. Per esempio: tre ore e mezza. Oppure dì salta.'); return; }
+      pending.ore = o.ore; risolvi(pending); return;
+    }
+    if (stato === 'scelta') {
+      const n = P.sceltaNumero(testo);
+      if (n && pending.dec.candidati[n - 1]) {
+        const c = pending.dec.candidati[n - 1]; pending.comm = c.comm; pending.fonte = c.fonte;
+        risolvi(pending); return;
+      }
+      if (/^(nessuna|nessuno|nessuna delle due|nessuna delle tre|altra|un altra)$/.test(t)) { stato = 'chiediComm'; di('Dimmi il numero di commessa, oppure salta.'); return; }
+      stato = 'chiediComm'; // prova a leggerlo come numero/nome
+    }
+    if (stato === 'chiediComm') {
+      if (cmd && cmd.tipo === 'salta') { pending = null; stato = 'raccolta'; di('Ok, saltata. Altro?'); return; }
+      const d = P.decidiCommessa(testo, idx);
+      if (d.stato === 'ok') { pending.comm = d.comm; pending.fonte = d.fonte; ricordaSinonimo(pending, d.comm); risolvi(pending); return; }
+      if (d.stato === 'ambigua') { pending.dec = d; risolvi(pending); return; }
+      di('Non trovo nemmeno «' + testo + '». Dimmi il numero di commessa, oppure salta.'); return;
+    }
+    if (stato === 'conferma') {
+      if (cmd && cmd.tipo === 'conferma') { salvaFoglio(); return; }
+      if (cmd && cmd.tipo === 'fine' && t === 'no') { stato = 'raccolta'; di('Cosa vuoi cambiare? Puoi dire per esempio: cambia skybridge a tre ore, cancella l\'ultima, oppure dettare un\'altra attività.'); return; }
+      if (cmd && cmd.tipo === 'fine') { di(riepilogoParlato() + ' Confermi?'); return; }
+      stato = 'raccolta'; // altrimenti è una nuova attività o una modifica
+    }
+    // raccolta
+    if (cmd && cmd.tipo === 'fine') {
+      if (!sess.voci.length) { di('Non hai dettato nulla. Chiudo.', false); setTimeout(ferma, 2000); return; }
+      stato = 'conferma'; di(riepilogoParlato() + ' Confermi?'); return;
+    }
+    if (cmd && cmd.tipo === 'conferma') { di(sess.voci.length ? 'Dimmi la prossima attività, oppure fine.' : 'Dimmi la prima attività.'); return; }
+    if (cmd && cmd.tipo === 'salta') { di('Ok. Altro?'); return; }
+
+    const r = P.interpretaAttivita(testo, idx);
+    if (!r.chiave && r.ore == null) { di('Non ho capito. Dì per esempio: skybridge, quattro ore, revisione.'); return; }
+    const d = r.commessa;
+    risolvi({ chiave: r.chiave, descr: r.descr, ore: r.ore, comm: d.stato === 'ok' ? d.comm : null, fonte: d.fonte, dec: d });
+  }
+  function recuperaResto(orig, restoNorm) {
+    const w = orig.split(/\s+/); for (let i = 0; i < w.length; i++) { const s = w.slice(i).join(' '); if (P.norm(s) === restoNorm) return s; }
+    return restoNorm;
+  }
+
+  /* ---------------- server ---------------- */
+  function chiama(req) {
+    req.token = cfg.token;
+    if (window.google && google.script && google.script.run) {
+      return new Promise((ok, ko) => google.script.run.withSuccessHandler(r => r && r.errore ? ko(new Error(r.errore)) : ok(r)).withFailureHandler(ko).api(req));
+    }
+    if (!cfg.url) return Promise.reject(new Error('manca l\'indirizzo dello script nelle impostazioni'));
+    return fetch(cfg.url, { method: 'POST', body: JSON.stringify(req) })
+      .then(r => r.json()).then(r => { if (r.errore) throw new Error(r.errore); return r; });
+  }
+  async function caricaDati(avvisa) {
+    if (!cfg.token) { $('imp').classList.add('vis'); mostra('Inserisci la chiave personale nelle impostazioni (⚙).', 'warn'); return false; }
+    try {
+      const r = await chiama({ azione: 'dati' });
+      dati = r; idx = P.preparaIndice(dati); LS.set('ore_dati', dati);
+      $('cfgInfo').textContent = 'Commesse caricate: ' + dati.commesse.length + ', sinonimi: ' + dati.sinonimi.length + (dati.avviso ? ' — ' + dati.avviso : '');
+      render(); if (avvisa) mostra('Elenco commesse aggiornato.');
+      return true;
+    } catch (e) {
+      $('cfgInfo').textContent = 'Errore: ' + e.message;
+      if (!dati) { mostra('Non riesco a leggere i dati: ' + e.message, 'err'); return false; }
+      mostra('Senza rete: uso l\'elenco salvato. Salverò quando torna la connessione.', 'warn'); return true;
+    }
+  }
+  async function salvaFoglio() {
+    stato = 'salvataggio'; mostra('Salvo nel foglio…');
+    try {
+      const r = await chiama({ azione: 'scrivi', id: sess.id, data: sess.data, voci: sess.voci.map(v => ({ comm: v.comm, descr: v.descr, ore: v.ore })), nuoviSinonimi: sess.nuoviSinonimi });
+      if (dati) { dati.registrate = dati.registrate || {}; dati.registrate[sess.data] = r.righe; LS.set('ore_dati', dati); }
+      const n = sess.voci.length; sess = nuovaSessione(); salvaSess(); stato = 'raccolta';
+      di('Salvato: ' + n + (n === 1 ? ' riga' : ' righe') + '. Totale della giornata ' + P.oreParlate(r.totale) + '. Buona serata.', false);
+      setTimeout(ferma, 6000);
+    } catch (e) {
+      stato = 'conferma';
+      di('Non sono riuscito a salvare: ' + e.message + '. La dettatura resta in memoria: tocca Riepilogo e salva per riprovare.', false);
+    }
+  }
+
+  /* ---------------- comandi della pagina ---------------- */
+  $('mic').onclick = async () => {
+    if (attivo) { ferma(); mostra('In pausa. Tocca Avvia per continuare.'); return; }
+    attivo = true; aggiornaMic(); tieniSchermo();
+    if (!idx) { const ok = await caricaDati(); if (!ok) { ferma(); return; } } else caricaDati();
+    if (sess.data !== P.iso(oggi()) && !sess.voci.length) { sess.data = P.iso(oggi()); render(); }
+    const gia = giaRegistrate();
+    if (sess.voci.length) { stato = 'raccolta'; di('Hai una dettatura non salvata per ' + P.dataParlata(sess.data, oggi()) + ' con ' + sess.voci.length + ' voci. Continua, oppure dì fine per il riepilogo.'); }
+    else di('Ore per ' + P.dataParlata(sess.data, oggi()) + '. ' + (gia ? 'Nel foglio ci sono già ' + P.oreParlate(gia) + '. ' : '') + 'Dimmi la prima attività.');
+  };
+  $('salva').onclick = () => {
+    if (!sess.voci.length) return;
+    if (stato === 'conferma') { salvaFoglio(); return; }
+    stato = 'conferma'; const auto = attivo; di(riepilogoParlato() + ' Confermi? ' + (auto ? '' : 'Tocca di nuovo per salvare.'), auto);
+  };
+  $('scritto').onsubmit = e => { e.preventDefault(); const v = $('testo').value; $('testo').value = ''; if (v.trim()) { $('sentito').textContent = '«' + v + '»'; gestisci(v); } };
+  $('dataBtn').onclick = () => { const i = $('dataIn'); i.value = sess.data; i.max = P.iso(oggi()); i.showPicker ? i.showPicker() : i.click(); };
+  $('dataIn').onchange = e => { if (e.target.value) { sess.data = e.target.value; salvaSess(); } };
+  $('impBtn').onclick = () => { $('imp').classList.toggle('vis'); $('cfgUrl').value = cfg.url; $('cfgTok').value = cfg.token; $('cfgRate').value = cfg.rate; };
+  $('cfgSalva').onclick = () => { cfg.url = $('cfgUrl').value.trim(); cfg.token = $('cfgTok').value.trim(); cfg.rate = parseFloat($('cfgRate').value) || 1.1; LS.set('ore_cfg', cfg); caricaDati(true); };
+  $('cfgAgg').onclick = () => caricaDati(true);
+  $('cfgProva').onclick = () => di('Prova della voce. Quattro ore su quarantacinque ottantadue a.', false);
+
+  render();
+  if (cfg.token) caricaDati(); else { $('imp').classList.add('vis'); $('cfgUrl').value = cfg.url; $('cfgRate').value = cfg.rate; mostra('Primo avvio: inserisci la chiave personale qui sotto e tocca Salva impostazioni.', 'warn'); }
+})();
+</script>
+</body>
+</html>
